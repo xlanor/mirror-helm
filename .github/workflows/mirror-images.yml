@@ -1,0 +1,57 @@
+name: mirror images
+
+on:
+  push:
+    branches: [mirrorsapac]
+    paths: ["images/**", ".github/workflows/mirror-images.yml"]
+    tags: ["mirror-rsyncd-v*", "mirror-sync-v*"]
+  pull_request:
+    paths: ["images/**", ".github/workflows/mirror-images.yml"]
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build rsyncd
+        run: docker build -t mirror-rsyncd:dev images/rsyncd
+      - name: Build sync
+        run: docker build -t mirror-sync:dev images/sync
+      - name: Test rsyncd
+        run: images/rsyncd/test.sh mirror-rsyncd:dev
+      - name: Test sync
+        run: images/sync/test.sh mirror-sync:dev mirror-rsyncd:dev
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/mirror-')
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Pick the image from the tag
+        id: tag
+        run: |
+          tag=${GITHUB_REF_NAME}
+          name=${tag%-v*}
+          echo "name=${name}" >> "$GITHUB_OUTPUT"
+          echo "version=${tag##*-v}" >> "$GITHUB_OUTPUT"
+          echo "context=images/${name#mirror-}" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: ${{ steps.tag.outputs.context }}
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ghcr.io/${{ github.repository_owner }}/${{ steps.tag.outputs.name }}:${{ steps.tag.outputs.version }}
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
