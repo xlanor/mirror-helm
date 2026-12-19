@@ -54,6 +54,7 @@ result() { tail -n 1 "$work/out" | jq -r "$1"; }
 
 run "$primary" -e MIRROR=fresh -e "UPSTREAMS=$base/fresh" -e CHECK_FILE=lastupdate -e PROGRESS_EVERY=0 || fail "first sync: $(cat "$work/out")"
 grep -Eq "^[0-9T:-]+Z fresh progress: [0-9.]+ (B|KiB) transferred \(100%\) at .*, [0-9]+ files, 0 of [0-9]+ files left to check" "$work/out" || fail "no progress line: $(cat "$work/out")"
+grep -qx "pool/a/hello.deb" "$work/out" || fail "changed file not listed: $(cat "$work/out")"
 [ "$(result .result)" = synced ] || fail "first sync result $(tail -n 1 "$work/out")"
 [ "$(result .bytes)" -gt 0 ] || fail "first sync reported no bytes"
 perm=$(inside "$primary" stat -c "'%u %a'" /data/pool/a/hello.deb)
@@ -71,6 +72,7 @@ run "$primary" -e MIRROR=fresh -e "UPSTREAMS=$base/missing $base/stale $base/fre
 [ "$(result .upstream)" = "$base/fresh" ] || fail "fallback used $(result .upstream)"
 grep -q "older than our copy" "$work/out" || fail "stale upstream not detected"
 inside "$primary" test ! -e /data/pool/a/hello.deb || fail "deleted upstream file kept"
+grep -qx "deleting pool/a/hello.deb" "$work/out" || fail "deletion not listed: $(cat "$work/out")"
 inside "$primary" test -e /data/.mirror-sync.lock || fail "lock file removed by --delete"
 echo "ok: unreachable and stale upstreams skipped, deletions applied, lock kept"
 

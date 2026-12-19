@@ -41,14 +41,16 @@ rsync_base() {
 run_rsync() {
     local options
     mapfile -d '' options < <(rsync_base)
-    rsync "${options[@]}" --info=progress2 --no-human-readable "$@" | tr '\r' '\n' | progress | tee -a "$work/stats"
+    rsync "${options[@]}" --info=name1,del1,progress2 --no-human-readable "$@" 2>&1 | tr '\r' '\n' | progress | tee -a "$work/stats"
 }
 
 progress() {
     gawk -v every="${PROGRESS_EVERY:-30}" -v mirror="$MIRROR" '
         /^ *[0-9,.]+[KMGT]?B? +[0-9]+% / {
+            trailing = ""
+            if (match($0, /\)/)) { trailing = substr($0, RSTART + 1); $0 = substr($0, 1, RSTART) }
             now = systime()
-            if (last && now - last < every) next
+            if (last && now - last < every) { if (trailing != "") print trailing; fflush(); next }
             last = now
             bytes = $1; gsub(/[,B]/, "", bytes)
             scale = index("KMGT", substr(bytes, length(bytes)))
@@ -62,6 +64,7 @@ progress() {
                 check = sprintf(", %d of %d files left to check%s", counts[1], counts[2], substr($0, RSTART, 2) == "ir" ? " so far" : "")
             }
             printf "%s %s progress: %.1f %s transferred (%s) at %s, %d files%s\n", strftime("%Y-%m-%dT%H:%M:%SZ", now, 1), mirror, size, units[unit], $2, $3, files + 0, check
+            if (trailing != "") print trailing
             fflush()
             next
         }
