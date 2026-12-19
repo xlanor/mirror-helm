@@ -5,14 +5,15 @@ image=${1:-mirror-rsyncd:dev}
 work=$(mktemp -d)
 network=rsyncd-test-$$
 daemon=rsyncd-test-$$
-trap 'docker rm -f "$daemon" >/dev/null 2>&1 || true; docker network rm "$network" >/dev/null 2>&1 || true; rm -rf "$work"' EXIT
+secrets=rsyncd-test-secrets-$$
+trap 'docker rm -f "$daemon" >/dev/null 2>&1 || true; docker network rm "$network" >/dev/null 2>&1 || true; docker volume rm "$secrets" >/dev/null 2>&1 || true; rm -rf "$work"' EXIT
 
-mkdir -p "$work/conf" "$work/secrets" "$work/data/alpine/v3.25"
+mkdir -p "$work/conf" "$work/data/alpine/v3.25"
 echo hello > "$work/data/alpine/v3.25/APKINDEX"
 echo held > "$work/data/alpine/.mirror-sync.lock"
 chmod -R a+rX "$work/data"
-printf 'freedif:s3cret\n' > "$work/secrets/users"
-chmod 600 "$work/secrets/users"
+docker volume create "$secrets" >/dev/null
+docker run --rm -v "$secrets:/secrets" alpine:3.25 sh -c "printf 'freedif:s3cret\\n' > /secrets/users && chown 65534:65534 /secrets/users && chmod 600 /secrets/users"
 cat > "$work/conf/rsyncd.conf" <<'EOF'
 port = 8873
 use chroot = no
@@ -39,7 +40,7 @@ EOF
 docker network create "$network" >/dev/null
 docker run -d --name "$daemon" --network "$network" --read-only --tmpfs /run/rsyncd:uid=65534 \
     -v "$work/conf/rsyncd.conf:/etc/rsyncd/rsyncd.conf:ro" \
-    -v "$work/secrets:/etc/rsyncd/secrets:ro" \
+    -v "$secrets:/etc/rsyncd/secrets:ro" \
     -v "$work/data:/data:ro" \
     "$image" >/dev/null
 sleep 2
