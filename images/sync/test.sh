@@ -52,7 +52,8 @@ run() {
 }
 result() { tail -n 1 "$work/out" | jq -r "$1"; }
 
-run "$primary" -e MIRROR=fresh -e "UPSTREAMS=$base/fresh" -e CHECK_FILE=lastupdate || fail "first sync: $(cat "$work/out")"
+run "$primary" -e MIRROR=fresh -e "UPSTREAMS=$base/fresh" -e CHECK_FILE=lastupdate -e PROGRESS_EVERY=0 || fail "first sync: $(cat "$work/out")"
+grep -Eq "^[0-9T:-]+Z fresh progress: [0-9.]+ (B|KiB) transferred \(100%\) at .*, [0-9]+ files, 0 of [0-9]+ files left to check" "$work/out" || fail "no progress line: $(cat "$work/out")"
 [ "$(result .result)" = synced ] || fail "first sync result $(tail -n 1 "$work/out")"
 [ "$(result .bytes)" -gt 0 ] || fail "first sync reported no bytes"
 perm=$(inside "$primary" stat -c "'%u %a'" /data/pool/a/hello.deb)

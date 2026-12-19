@@ -41,7 +41,31 @@ rsync_base() {
 run_rsync() {
     local options
     mapfile -d '' options < <(rsync_base)
-    rsync "${options[@]}" "$@" | tee -a "$work/stats"
+    rsync "${options[@]}" --info=progress2 --no-human-readable "$@" | tr '\r' '\n' | progress | tee -a "$work/stats"
+}
+
+progress() {
+    gawk -v every="${PROGRESS_EVERY:-30}" -v mirror="$MIRROR" '
+        /^ *[0-9,.]+[KMGT]?B? +[0-9]+% / {
+            now = systime()
+            if (last && now - last < every) next
+            last = now
+            bytes = $1; gsub(/[,B]/, "", bytes)
+            scale = index("KMGT", substr(bytes, length(bytes)))
+            size = bytes * (1024 ^ scale); unit = 1
+            split("B KiB MiB GiB TiB", units, " ")
+            while (size >= 1024 && unit < 5) { size /= 1024; unit++ }
+            files = $0; sub(/.*xfr#/, "", files); sub(/[,)].*/, "", files)
+            check = ""
+            if (match($0, /(ir|to)-chk=[0-9]+\/[0-9]+/)) {
+                split(substr($0, RSTART + 7, RLENGTH - 7), counts, "/")
+                check = sprintf(", %d of %d files left to check%s", counts[1], counts[2], substr($0, RSTART, 2) == "ir" ? " so far" : "")
+            }
+            printf "%s %s progress: %.1f %s transferred (%s) at %s, %d files%s\n", strftime("%Y-%m-%dT%H:%M:%SZ", now, 1), mirror, size, units[unit], $2, $3, files + 0, check
+            fflush()
+            next
+        }
+        { print; fflush() }'
 }
 
 transferred_bytes() {
