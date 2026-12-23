@@ -92,6 +92,20 @@ grep -q "stage 1" "$work/out" && grep -q "stage 2" "$work/out" || fail "two-stag
 inside "$second" test -f /data/dists/stable/Packages || fail "two-stage indexes missing"
 echo "ok: two-stage"
 
+mkdir -p "$work/up/fresh/big"
+for n in 1 2 3 4 5 6 7 8; do head -c 1000000 /dev/urandom > "$work/up/fresh/big/$n.bin"; done
+chmod -R a+rX "$work/up"
+inside "$second" "mkdir -p '/data/big/.~tmp~' && head -c 1000 /dev/zero > '/data/big/.~tmp~/1.bin' && chown -R 1000:1000 /data/big && chmod 700 '/data/big/.~tmp~'"
+( inside "$second" "timeout 60 sh -c 'until test -e /data/big/2.bin; do sleep 0.2; done'" && docker restart -t 0 "$upstream" >/dev/null ) &
+run "$second" -e MIRROR=fresh -e UPDATES=direct -e DROP_WAIT=3 -e BWLIMIT=1000 -e "UPSTREAMS=$base/fresh" || fail "direct updates did not survive a drop: $(cat "$work/out")"
+wait $!
+grep -q "connection dropped with exit" "$work/out" || fail "the connection never dropped: $(cat "$work/out")"
+[ "$(grep -cx "big/1.bin" "$work/out")" = 1 ] || fail "a finished file was fetched again after the drop"
+sums=$(cd "$work/up/fresh/big" && cat ./*.bin | shasum -a 256 | cut -d' ' -f1)
+[ "$(inside "$second" "cat /data/big/*.bin | sha256sum | cut -d' ' -f1")" = "$sums" ] || fail "files differ after the drop"
+inside "$second" "test ! -e '/data/big/.~tmp~'" || fail "held files left behind"
+echo "ok: direct updates keep finished files across a dropped connection"
+
 set +e
 run "$primary" -e MIRROR=fresh -e "UPSTREAMS=$base/missing"
 status=$?

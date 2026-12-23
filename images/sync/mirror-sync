@@ -7,6 +7,9 @@ readonly METHOD=${METHOD:-rsync}
 readonly MIRROR=${MIRROR:?MIRROR is required}
 readonly UPSTREAMS=${UPSTREAMS:?UPSTREAMS is required}
 readonly CHECK_FILE=${CHECK_FILE:-}
+readonly UPDATES=${UPDATES:-delayed}
+readonly DROP_ATTEMPTS=${DROP_ATTEMPTS:-10}
+readonly DROP_WAIT=${DROP_WAIT:-60}
 readonly TERMINATION_LOG=${TERMINATION_LOG:-/dev/termination-log}
 readonly LOCK_FILE="$TARGET/.mirror-sync.lock"
 readonly PROTECT_LOCK='--filter=P_/.mirror-sync.lock'
@@ -57,7 +60,8 @@ progress() {
             size = bytes * (1024 ^ scale); unit = 1
             split("B KiB MiB GiB TiB", units, " ")
             while (size >= 1024 && unit < 5) { size /= 1024; unit++ }
-            files = $0; sub(/.*xfr#/, "", files); sub(/[,)].*/, "", files)
+            files = 0
+            if (match($0, /xfr#[0-9]+/)) files = substr($0, RSTART + 4, RLENGTH - 4)
             check = ""
             if (match($0, /(ir|to)-chk=[0-9]+\/[0-9]+/)) {
                 split(substr($0, RSTART + 7, RLENGTH - 7), counts, "/")
@@ -100,7 +104,26 @@ upstream_state() {
 }
 
 sync_rsync() {
+    if [[ $UPDATES == direct ]]; then
+        sync_direct "$1"
+        return
+    fi
     run_rsync --delete --delete-delay --delay-updates "${1%/}/" "$TARGET/"
+}
+
+sync_direct() {
+    local attempt status
+    for (( attempt = 1; ; attempt++ )); do
+        run_rsync --delete --delete-delay --partial-dir=.~tmp~ "${1%/}/" "$TARGET/"
+        status=$?
+        case $status in
+            10|12|30|35) ;;
+            *) return $status ;;
+        esac
+        (( attempt < DROP_ATTEMPTS )) || return $status
+        log "connection dropped with exit $status, retrying ($attempt of $((DROP_ATTEMPTS - 1)))"
+        sleep "$DROP_WAIT"
+    done
 }
 
 sync_two_stage() {
